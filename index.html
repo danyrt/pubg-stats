@@ -405,6 +405,8 @@ textarea.modal-input { resize: vertical; min-height: 100px; }
 .wm-pro-card.a { border-color:rgba(126,216,91,0.4); }
 .wm-cmp-box { background:rgba(204,136,255,0.06); border:1px solid var(--purple); border-radius:10px; padding:14px 16px; margin-top:14px; }
 </style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Saira+Semi+Condensed:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="/assets/mx.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 </head>
@@ -422,11 +424,6 @@ textarea.modal-input { resize: vertical; min-height: 100px; }
   <div class="setup-card">
     <div class="setup-top"><div class="setup-top-title">⚙ CONFIGURARE RAPORT</div></div>
     <div class="setup-body">
-
-      <div class="field full">
-        <label>API Key PUBG</label>
-        <div class="input-wrap"><input type="password" id="apiKey" placeholder="Introdu API Key-ul PUBG..." autocomplete="off"></div>
-      </div>
 
       <div class="field">
         <label>Username PUBG (Player 1)</label>
@@ -529,10 +526,7 @@ textarea.modal-input { resize: vertical; min-height: 100px; }
 
     </div>
     <div class="setup-footer">
-      <button class="btn-run" id="btnRun"><span>▶</span> GENEREAZA RAPORT</button>
-      <button class="btn-secondary" id="btnClearKey">Sterge API Key</button>
-      <span id="savedKeyNote" style="font-size:12px;color:var(--green);display:none;">✓ API Key salvat</span>
-    </div>
+      <button class="btn-run" id="btnRun"><span>▶</span> GENEREAZA RAPORT</button>    </div>
   </div>
 </div>
 
@@ -621,7 +615,7 @@ const T = {
     feedbackSentMsg: 'Feedback-ul tau a fost trimis.<br>Il vom lua in considerare!',
     footerText: 'PUBG Global Stats',
     errorNoMsg: 'Scrie un mesaj!',
-    errorFillFields: 'Introdu API Key si Username!',
+    errorFillFields: 'Introdu Username-ul!',
     errorFillP2: 'Introdu username-ul pentru Player 2!',
     errorSelectCustom: 'Selecteaza intervalul custom!',
     errorDateRange: 'Data finala trebuie sa fie dupa cea initiala!',
@@ -664,7 +658,7 @@ const T = {
     feedbackSentMsg: 'Your feedback has been sent.<br>We will take it into consideration!',
     footerText: 'PUBG Global Stats',
     errorNoMsg: 'Please write a message!',
-    errorFillFields: 'Please enter API Key and Username!',
+    errorFillFields: 'Please enter a Username!',
     errorFillP2: 'Please enter Player 2 username!',
     errorSelectCustom: 'Please select the custom interval!',
     errorDateRange: 'End date must be after start date!',
@@ -689,13 +683,11 @@ document.addEventListener('DOMContentLoaded', () => {
   // Apply i18n to UI
   const L = IS_RO ? T.ro : T.en;
   document.querySelector('.setup-top-title').textContent = L.configTitle;
-  document.getElementById('apiKey').placeholder = L.apiKeyPh;
   document.getElementById('playerName').placeholder = L.usernamePh;
   document.getElementById('extra1').placeholder = L.extraLabel.includes('Extra') ? (IS_RO ? 'Extra player 1' : 'Extra player 1') : 'Extra player 1';
   document.getElementById('extra2').placeholder = IS_RO ? 'Extra player 2' : 'Extra player 2';
   document.getElementById('vsPlayerName').placeholder = L.vsPh;
   document.getElementById('btnRun').innerHTML = L.btnRun;
-  document.getElementById('btnClearKey').textContent = L.btnClear;
   document.querySelector('.progress-title').textContent = L.progressTitle;
   document.querySelector('.fab-donate').innerHTML = L.fabDonate;
   document.querySelector('.fab-feedback').innerHTML = L.fabFeedback;
@@ -723,9 +715,16 @@ document.addEventListener('DOMContentLoaded', () => {
     else if(txt.includes('Player 2')) lbl.textContent = L.vsLabel;
   });
 
-  const saved = loadApiKey();
-  if(saved) { document.getElementById('apiKey').value = saved; document.getElementById('savedKeyNote').style.display = 'inline'; }
-  document.getElementById('savedKeyNote').textContent = L.savedKey;
+  // Cheia API e acum pe server; stergem cheile vechi salvate in browser
+  clearApiKey();
+  try {
+    const last = JSON.parse(localStorage.getItem('pubg_last') || 'null');
+    if(last) {
+      if(last.name) document.getElementById('playerName').value = last.name;
+      if(last.vs && document.getElementById('vsPlayerName')) document.getElementById('vsPlayerName').value = last.vs;
+      if(Array.isArray(last.team) && last.team.length) { teamMembers = last.team.slice(0, 10); renderTeamMembers(); }
+    }
+  } catch(e) {}
 
   document.querySelectorAll('.toggle-btn').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -760,9 +759,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if(slider) slider.addEventListener('input', updateCustomRangeLabel);
   updateCustomRangeLabel();
 
-  document.getElementById('btnRun').addEventListener('click', runReport);
-  document.getElementById('btnClearKey').addEventListener('click', () => { clearApiKey(); document.getElementById('apiKey').value = ''; document.getElementById('savedKeyNote').style.display = 'none'; });
-  const teamInp = document.getElementById('teamMemberInput');
+  document.getElementById('btnRun').addEventListener('click', runReport);  const teamInp = document.getElementById('teamMemberInput');
   if(teamInp) teamInp.addEventListener('keydown', e => { if(e.key==='Enter') addTeamMember(); });
   document.getElementById('playerName').addEventListener('input', () => { if(teamMembers.length) renderTeamMembers(); });
 });
@@ -1050,12 +1047,22 @@ function logMsg(msg, cls='') { if(!logEl) return; const d=document.createElement
 function setProgress(pct) { if(barEl) barEl.style.width=pct+'%'; }
 
 // ===================== API =====================
+// Cheia API e adaugata de server (api/proxy.js). Parametrii apiKey/useAuth raman doar pentru compatibilitate.
 async function apiGet(url, apiKey, useAuth=true) {
   const proxyUrl = `/api/proxy?url=${encodeURIComponent(url)}`;
-  const opts = useAuth ? {headers:{'Authorization':`Bearer ${apiKey}`,'Accept':'application/vnd.api+json'}} : {};
-  const res = await fetch(proxyUrl, opts);
-  if(!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-  return res.json();
+  const opts = {headers:{'Accept':'application/vnd.api+json'}};
+  for(let attempt = 0; ; attempt++) {
+    const res = await fetch(proxyUrl, opts);
+    // Limita de cereri a cheii PUBG atinsa: asteptam si reincercam
+    if(res.status === 429 && attempt < 6) {
+      const wait = Math.min(60, Math.max(2, parseInt(res.headers.get('Retry-After')) || 10));
+      if(typeof logMsg === 'function') logMsg(IS_RO ? `Limita API atinsa, astept ${wait}s...` : `API rate limit hit, waiting ${wait}s...`, 'warn');
+      await new Promise(r => setTimeout(r, wait * 1000));
+      continue;
+    }
+    if(!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+    return res.json();
+  }
 }
 
 async function fetchSeasonId(platform, apiKey) {
@@ -2221,7 +2228,7 @@ function buildMvpStoryCard(mvp, mvpSeasonStats, totalMatches) {
         </div>
       </div>
       <!-- Story -->
-      <div style="background:rgba(0,0,0,0.3);border-left:3px solid var(--gold);border-radius:0 8px 8px 0;padding:14px 16px;font-size:13px;color:var(--text2);line-height:1.8;font-style:italic">
+      <div class="mvp-story" data-mvp="${name}" style="background:rgba(0,0,0,0.3);border-left:3px solid var(--gold);border-radius:0 8px 8px 0;padding:14px 16px;font-size:13px;color:var(--text2);line-height:1.8;font-style:italic">
         ${story}
       </div>
       ${seasonHtml}
@@ -2489,24 +2496,24 @@ function build1vs1Html(p1, p2, p1Combat, p2Combat, p1Ext, p2Ext) {
 
 // ===================== MAIN RUN =====================
 async function runReport() {
-  const apiKey = document.getElementById('apiKey').value.trim();
+  const apiKey = ''; // cheia e pusa de server (api/proxy.js)
   const typedName = document.getElementById('playerName').value.trim();
   const reportType = state.reportType;
   // Team fara username: se iau meciurile tuturor jucatorilor din lista "Echipa mea"
   const multiTeam = reportType === 'team' && !typedName && teamMembers.length >= 2;
-  if(!apiKey) { alert(i('errorFillFields')); return; }
   if(!typedName && !multiTeam) {
     alert(reportType === 'team' ? (IS_RO ? 'Introdu Username-ul sau adaugă minim 2 jucători la Echipa mea!' : 'Enter a Username or add at least 2 players to My team!') : i('errorFillFields'));
     return;
   }
   // In modul multiTeam, playerName devine jucatorul cu cele mai multe meciuri (stabilit dupa descarcare)
   let playerName = multiTeam ? teamMembers[0] : typedName;
+  const replayMap = {}; // matchId -> date pentru replay (din telemetrie, doar la Detailed)
+  // tinem minte ultimul username si echipa, ca sa nu le mai scrii data viitoare
+  try { const prev = JSON.parse(localStorage.getItem('pubg_last') || '{}') || {}; const vsNow = document.getElementById('vsPlayerName').value.trim(); localStorage.setItem('pubg_last', JSON.stringify({name:typedName, team:teamMembers, vs:(reportType === 'vs' && vsNow) ? vsNow : (prev.vs || '')})); } catch(e) {}
 
   const vsPlayerName = reportType === 'vs' ? document.getElementById('vsPlayerName').value.trim() : '';
   if(reportType === 'vs' && !vsPlayerName) { alert(i('errorFillP2')); return; }
 
-  saveApiKey(apiKey);
-  document.getElementById('savedKeyNote').style.display = 'inline';
 
   const platform = state.platform;
   const matchMode = state.matchMode;
@@ -2655,6 +2662,7 @@ async function runReport() {
     async function fetchMatchesForPlayer(defaultName, mRefs, startProgress, endProgress, anchorNames=null) {
       const matches = [];
       const extendedDataMap = {}; // matchId -> extData
+      // (replayMap e declarat in runReport: datele pentru replay-ul 2D si analiza fazelor)
       const surprizes = [];
       const total = mRefs.length;
       for(let i=0; i<total; i++) {
@@ -2733,6 +2741,9 @@ async function runReport() {
               }
               extData = allExtData[pName.toLowerCase()];
               extendedDataMap[mRefs[i].id] = allExtData;
+              try {
+                if(window.MXData) replayMap[mRefs[i].id] = MXData.build(telemetry, {id:mRefs[i].id, at:createdAt.getTime(), map:matchRes.data?.attributes?.mapName||'', dur:matchDuration, rank:safeInt(myRoster.attributes?.stats?.rank), squad:teamStats.map(x=>x.name)});
+              } catch(err) { console.warn('replay data', err); }
             } catch(e) { logMsg('  → Telemetry indisponibil','warn'); }
           }
         }
@@ -3201,6 +3212,13 @@ async function runReport() {
     const reportEl=document.getElementById('report');
     reportEl.innerHTML=fullHtml;
     reportEl.classList.add('show');
+    try {
+      if(window.MX) {
+        const mxMatches = matchesFiltered.map(m => replayMap[m.id]).filter(Boolean);
+        const mxTeam = reportType==='team' ? leaderboard.map(p=>p.name) : reportType==='vs' ? [playerName, vsPlayerName].filter(Boolean) : [playerName];
+        MX.render(reportEl, {team:mxTeam, matches:reportType==='vs' ? [] : mxMatches}, {reportType, focus:reportType==='personal' ? [playerName] : null});
+      }
+    } catch(err) { console.error('MX render', err); }
     window._reportHtml=fullHtml;
     window._reportTitle=`pubg_${playerName}_${platform}_${detailLevel}_${rangeVal}.html`;
     // Save state for Weapon Mastery
@@ -3653,5 +3671,8 @@ function closeWM() {
     <div class="wm-body" id="wmBody"></div>
   </div>
 </div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="/assets/mx-data.js"></script>
+<script src="/assets/mx.js"></script>
 </body>
 </html>
