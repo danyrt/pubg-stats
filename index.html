@@ -509,7 +509,7 @@ textarea.modal-input { resize: vertical; min-height: 100px; }
           <div id="minBtns" style="display:flex;gap:6px"></div>
           <span id="minLabel" style="font-family:var(--font-mono);font-size:11px;color:var(--text3)"></span>
         </div>
-        <div style="font-family:var(--font-mono);font-size:10px;color:var(--text3);margin-top:8px;padding:8px 10px;background:var(--bg3);border-radius:6px;border-left:2px solid var(--blue)">ℹ️ Dacă nu adaugi membri, se afișează toate meciurile.</div>
+        <div style="font-family:var(--font-mono);font-size:10px;color:var(--text3);margin-top:8px;padding:8px 10px;background:var(--bg3);border-radius:6px;border-left:2px solid var(--blue)">ℹ️ Dacă nu adaugi membri, se afișează toate meciurile.<br>ℹ️ Dacă lași Username gol și adaugi minim 2 membri, se iau meciurile tuturor din listă (chiar dacă unul a lipsit).</div>
         <div id="onlyTheseWrap" style="display:none;margin-top:10px">
           <label style="display:flex;align-items:center;gap:10px;cursor:pointer;padding:10px 14px;background:rgba(240,192,64,0.06);border:1px solid var(--border);border-radius:8px;transition:border-color .2s" id="onlyTheseLabel">
             <div id="onlyTheseCheck" style="width:20px;height:20px;border-radius:5px;border:2px solid var(--border);background:var(--bg3);display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:all .2s"></div>
@@ -764,6 +764,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btnClearKey').addEventListener('click', () => { clearApiKey(); document.getElementById('apiKey').value = ''; document.getElementById('savedKeyNote').style.display = 'none'; });
   const teamInp = document.getElementById('teamMemberInput');
   if(teamInp) teamInp.addEventListener('keydown', e => { if(e.key==='Enter') addTeamMember(); });
+  document.getElementById('playerName').addEventListener('input', () => { if(teamMembers.length) renderTeamMembers(); });
 });
 
 // ===================== FEEDBACK =====================
@@ -941,12 +942,13 @@ function removeTeamMember(name) {
 }
 
 function renderTeamMembers() {
-  var pName = document.getElementById('playerName').value.trim() || 'Tu';
+  // Daca username-ul de sus e gol, raportul de echipa se face din meciurile tuturor celor din lista
+  var pName = document.getElementById('playerName').value.trim();
   var list = document.getElementById('teamMembersList');
   if(!list) return;
   var minWrap = document.getElementById('minMembersWrap');
   var html = '';
-  var allM = [{name:pName,isMe:true}].concat(teamMembers.map(function(m){return {name:m,isMe:false};}));
+  var allM = (pName ? [{name:pName,isMe:true}] : []).concat(teamMembers.map(function(m){return {name:m,isMe:false};}));
   for(var mi=0;mi<allM.length;mi++) {
     var m=allM[mi];
     html += '<div style="display:flex;align-items:center;justify-content:space-between;background:var(--bg3);border:1px solid '+(m.isMe?'var(--gold)':'var(--border)')+';border-radius:8px;padding:8px 12px">';
@@ -961,7 +963,8 @@ function renderTeamMembers() {
   if(teamMembers.length > 0) {
     minWrap.style.display = 'flex';
     document.getElementById('onlyTheseWrap').style.display = 'block';
-    var total = teamMembers.length + 1;
+    var total = allM.length;
+    if(minMembers > total) minMembers = Math.max(2, total);
     var minBtnsEl = document.getElementById('minBtns');
     minBtnsEl.innerHTML = '';
     for(var i=2; i<=Math.min(total,6); i++) {
@@ -2487,10 +2490,18 @@ function build1vs1Html(p1, p2, p1Combat, p2Combat, p1Ext, p2Ext) {
 // ===================== MAIN RUN =====================
 async function runReport() {
   const apiKey = document.getElementById('apiKey').value.trim();
-  const playerName = document.getElementById('playerName').value.trim();
-  if(!apiKey || !playerName) { alert(i('errorFillFields')); return; }
-
+  const typedName = document.getElementById('playerName').value.trim();
   const reportType = state.reportType;
+  // Team fara username: se iau meciurile tuturor jucatorilor din lista "Echipa mea"
+  const multiTeam = reportType === 'team' && !typedName && teamMembers.length >= 2;
+  if(!apiKey) { alert(i('errorFillFields')); return; }
+  if(!typedName && !multiTeam) {
+    alert(reportType === 'team' ? (IS_RO ? 'Introdu Username-ul sau adaugă minim 2 jucători la Echipa mea!' : 'Enter a Username or add at least 2 players to My team!') : i('errorFillFields'));
+    return;
+  }
+  // In modul multiTeam, playerName devine jucatorul cu cele mai multe meciuri (stabilit dupa descarcare)
+  let playerName = multiTeam ? teamMembers[0] : typedName;
+
   const vsPlayerName = reportType === 'vs' ? document.getElementById('vsPlayerName').value.trim() : '';
   if(reportType === 'vs' && !vsPlayerName) { alert(i('errorFillP2')); return; }
 
@@ -2545,15 +2556,42 @@ async function runReport() {
           } catch(e) {}
         }
         if(!found) throw new Error(i('playerNotFound'));
+      } else if(multiTeam) {
+        // Cautam toti jucatorii din lista (API-ul accepta max 10 nume pe cerere)
+        const found = [];
+        for(let b=0; b<teamMembers.length; b+=10) {
+          const batch = teamMembers.slice(b, b+10);
+          try {
+            const res = await apiGet(`https://api.pubg.com/shards/${platform}/players?filter[playerNames]=${batch.map(encodeURIComponent).join(',')}`, apiKey);
+            (res.data||[]).forEach(p => found.push(p));
+          } catch(e) { if(!String(e.message).includes('404')) throw e; }
+        }
+        const missing = teamMembers.filter(m => !found.some(p => nameEq(p.attributes?.name, m)));
+        if(missing.length) logMsg(`Jucatori negasiti: ${missing.join(', ')}`, 'warn');
+        if(found.length < 2) throw new Error(i('playerNotFound'));
+        playerRes = {data: found};
       } else {
         playerRes = await apiGet(`https://api.pubg.com/shards/${platform}/players?filter[playerNames]=${encodeURIComponent(playerName)}`, apiKey);
       }
     } catch(e) { if(e.message===i('playerNotFound')) throw e; throw new Error(i('corsError')); }
     if(!playerRes?.data?.length) throw new Error(i('playerNotFound'));
-    const player = playerRes.data[0];
-    const playerId = player.id;
-    const matchRefs = player.relationships?.matches?.data || [];
-    logMsg(`Player gasit: ${playerName} (${matchRefs.length} meciuri)`, 'ok');
+    let player = playerRes.data[0];
+    let playerId = player.id;
+    let matchRefs = player.relationships?.matches?.data || [];
+    // multiTeam: lista de meciuri = toate meciurile jucatorilor din lista, fara dubluri
+    let multiTeamPlayers = [];
+    if(multiTeam) {
+      multiTeamPlayers = playerRes.data.map(p => ({ name: p.attributes?.name || '', id: p.id, refs: p.relationships?.matches?.data || [] }));
+      const seen = new Set();
+      matchRefs = [];
+      for(const mp of multiTeamPlayers) {
+        for(const r of mp.refs) if(!seen.has(r.id)) { seen.add(r.id); matchRefs.push(r); }
+        logMsg(`Player gasit: ${mp.name} (${mp.refs.length} meciuri)`, 'ok');
+      }
+      logMsg(`Meciuri unice ale echipei: ${matchRefs.length}`, 'ok');
+    } else {
+      logMsg(`Player gasit: ${playerName} (${matchRefs.length} meciuri)`, 'ok');
+    }
     setProgress(10);
 
     // Fetch VS player if needed
@@ -2586,16 +2624,44 @@ async function runReport() {
     }
     setProgress(18);
 
+    // Cache meciuri (acelasi meci poate aparea la mai multi jucatori)
+    const matchCache = {};
+    function getMatch(id) {
+      if(!matchCache[id]) matchCache[id] = apiGet(`https://api.pubg.com/shards/${platform}/matches/${id}`, apiKey).catch(e => { delete matchCache[id]; throw e; });
+      return matchCache[id];
+    }
+
+    // multiTeam: pentru fiecare jucator, meciurile vin de la cel mai nou la cel mai vechi.
+    // Ne oprim la primul meci mai vechi decat intervalul ales, ca sa nu descarcam degeaba tot istoricul.
+    if(multiTeam) {
+      const rangeStart = rangeVal === 'custom' ? fromDate.getTime() : Date.now() - parseInt(rangeVal) * 3600000;
+      const inRangeIds = new Set();
+      for(const mp of multiTeamPlayers) {
+        for(const r of mp.refs) {
+          if(inRangeIds.has(r.id)) continue;
+          let m;
+          try { m = await getMatch(r.id); } catch(e) { continue; }
+          const t = new Date(m.data?.attributes?.createdAt || 0).getTime();
+          if(t < rangeStart) break;
+          inRangeIds.add(r.id);
+        }
+      }
+      matchRefs = matchRefs.filter(r => inRangeIds.has(r.id));
+      logMsg(`Meciuri ale echipei in interval: ${matchRefs.length}`, 'ok');
+    }
+
     // Helper to fetch matches for a player
-    async function fetchMatchesForPlayer(pName, mRefs, startProgress, endProgress) {
+    // anchorNames (optional): lista de jucatori; pentru fiecare meci se alege echipa (roster) cu cei mai multi dintre ei
+    async function fetchMatchesForPlayer(defaultName, mRefs, startProgress, endProgress, anchorNames=null) {
       const matches = [];
       const extendedDataMap = {}; // matchId -> extData
       const surprizes = [];
       const total = mRefs.length;
       for(let i=0; i<total; i++) {
         setProgress(startProgress + Math.round((i/total)*(endProgress-startProgress)));
+        let pName = defaultName;
         let matchRes;
-        try { matchRes = await apiGet(`https://api.pubg.com/shards/${platform}/matches/${mRefs[i].id}`, apiKey); }
+        try { matchRes = await getMatch(mRefs[i].id); }
         catch(e) { continue; }
         const createdAt = new Date(matchRes.data?.attributes?.createdAt || 0);
         if(!createdAt || isNaN(createdAt.getTime())) continue;
@@ -2606,6 +2672,16 @@ async function runReport() {
         const included = matchRes.included || [];
         const participants = included.filter(x => x.type === 'participant');
         const rosters = included.filter(x => x.type === 'roster');
+        if(anchorNames) {
+          // Alegem echipa din meci cu cei mai multi jucatori din lista
+          let bestCnt = 0;
+          for(const r of rosters) {
+            const names = (r.relationships?.participants?.data||[]).map(x => participants.find(p => p.id === x.id)?.attributes?.stats?.name || '');
+            const inList = names.filter(n => anchorNames.some(a => nameEq(a, n)));
+            if(inList.length > bestCnt) { bestCnt = inList.length; pName = inList[0]; }
+          }
+          if(!bestCnt) continue;
+        }
         const myParticipant = participants.find(p => nameEq(p.attributes?.stats?.name, pName));
         if(!myParticipant) continue;
         const myRoster = rosters.find(r => (r.relationships?.participants?.data?.map(x=>x.id)||[]).includes(myParticipant.id));
@@ -2667,12 +2743,22 @@ async function runReport() {
       return {matches, surprizes};
     }
 
-    const {matches:matchesFiltered, surprizes:surprizeVictims} = await fetchMatchesForPlayer(playerName, matchRefs, 18, reportType==='vs'?55:85);
+    const {matches:matchesFiltered, surprizes:surprizeVictims} = await fetchMatchesForPlayer(playerName, matchRefs, 18, reportType==='vs'?55:85, multiTeam ? multiTeamPlayers.map(p=>p.name) : null);
     setProgress(reportType==='vs'?55:85);
+
+    // multiTeam: jucatorul "principal" (titlu raport, Weapon Mastery) = cel care apare in cele mai multe meciuri
+    if(multiTeam && matchesFiltered.length) {
+      let best = multiTeamPlayers[0], bestCnt = -1;
+      for(const mp of multiTeamPlayers) {
+        const cnt = matchesFiltered.filter(m => m.teamStats.some(s => nameEq(s.name, mp.name))).length;
+        if(cnt > bestCnt) { bestCnt = cnt; best = mp; }
+      }
+      playerName = best.name; playerId = best.id;
+    }
 
     // Apply team filter if members defined
     if(reportType === 'team' && teamMembers.length > 0) {
-      const allTeamNamesLower = [playerName.toLowerCase(), ...teamMembers.map(m=>m.toLowerCase())];
+      const allTeamNamesLower = [...new Set([playerName.toLowerCase(), ...teamMembers.map(m=>m.toLowerCase())])];
       const filtered = matchesFiltered.filter(match => {
         const presentNames = match.teamStats.map(p=>p.name.toLowerCase());
         const presentCount = allTeamNamesLower.filter(n=>presentNames.some(p=>p===n||p.includes(n)||n.includes(p))).length;
