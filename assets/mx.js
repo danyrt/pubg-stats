@@ -84,14 +84,17 @@ function soldier(box, z, name, s){
   const ring = new THREE.Mesh(new THREE.RingGeometry(.42, .44, 48), new THREE.MeshBasicMaterial({color:0xd6a64e, side:THREE.DoubleSide, transparent:true, opacity:.6})); ring.rotation.x = -Math.PI/2; sc.add(ring);
   const f = v => (v >= 1 ? '×' : '×') + v.toFixed(1);
   const lbs = [['head', 'HEAD', hc, sh], ['body', 'CHEST', y0 + .3 * sb, sb], ['legs', 'LEGS', .08 + .4 * sl, sl]].map(([k, l, y, v]) => { const el = document.createElement('div'); el.className = 'lb'; el.style.setProperty('--c', '#' + ZC[k].getHexString()); el.textContent = l; box.appendChild(el); return {el, v:new THREE.Vector3(0, y, 0)}; });
-  const fun = [];
-  if (sh < .8) fun.push('Cap mic: țintești în cap mai rar decât media echipei.');
-  if (sh > 1.25) fun.push('Cap mare: țintești în cap mai des decât media echipei.');
-  if (sb > 1.25) fun.push('Piept de culturist: aproape tot ce lovești e în piept.');
-  if (sb < .8) fun.push('Piept firav: lovești mai rar în piept decât media echipei.');
-  if (sl > 1.25) fun.push('Picioare lungi: tragi des în picioare.');
-  if (sl < .8) fun.push('Picioare scurte: tragi rar în picioare.');
+  const fun = [], rr = z.rr || {}, P = z.pct, A = z.avg || {};
+  const vs = k => `${P[k]}% din lovituri, echipa ${Math.round(100 * (A[k] || 0))}%`;
+  if (rr.head < .8) fun.push(`Cap mic: țintești în cap mai rar decât media echipei (${vs('head')}).`);
+  if (rr.head > 1.25) fun.push(`Cap mare: țintești în cap mai des decât media echipei (${vs('head')}).`);
+  if (rr.body > 1.15) fun.push(`Piept de culturist: lovești mai des în piept decât media echipei (${vs('body')}).`);
+  if (rr.body < .85) fun.push(`Piept firav: lovești mai rar în piept decât media echipei (${vs('body')}).`);
+  if (rr.legs > 1.25) fun.push(`Picioare lungi: tragi des în picioare (${vs('legs')}).`);
+  if (rr.legs < .8) fun.push(`Picioare scurte: tragi rar în picioare (${vs('legs')}).`);
   if (!fun.length) fun.push('Proporții normale: tragi ca media echipei.');
+  if (z.few) { fun.length = 0; fun.push('Prea puține lovituri ca să-l comparăm cu echipa.'); }
+  if (z.solo) { fun.length = 0; fun.push(`Cap ${P.head}% · piept ${P.body}% · picioare ${P.legs}% din lovituri.`); }
   box.insertAdjacentHTML('beforeend', `<div class="hint">trage ca să rotești</div>`);
   box.insertAdjacentHTML('beforeend', `<div class="mx-fun">${fun.map(x => `<span>${esc(x)}</span>`).join('')}</div>`);
   let rot = .5, auto = true, d = null, visible = false;
@@ -114,14 +117,17 @@ const SOLD = typeof THREE === 'undefined' ? [] : [...report.querySelectorAll('.t
   const t = pct.head + pct.body + pct.legs || 1;
   let card = svg.parentElement, name = '';
   while (card && card !== report) { const tx = card.textContent; const hit = OPS.map(n => [n, tx.indexOf(n)]).filter(x => x[1] >= 0).sort((a, b) => a[1] - b[1])[0]; if (hit) { name = hit[0]; break; } card = card.parentElement; }
-  return {svg, pct, name, share:{head:pct.head / t, body:pct.body / t, legs:pct.legs / t}};
+  const tot = card ? +((card.textContent.match(/([\d.,]+)\s*TOTAL LOVITURI/) || [0, '0'])[1].replace(/[.,]/g, '')) : 0;
+  return {svg, pct, name, n:tot || 1, share:{head:pct.head / 100, body:pct.body / 100, legs:pct.legs / 100}}; // exact procentele afisate pe card
 });
-const AVG = {}; ['head', 'body', 'legs'].forEach(k => AVG[k] = sum(SOLD.map(x => x.share[k])) / Math.max(1, SOLD.length));
-SOLD.forEach(({svg, pct, name, share}) => {
+// media echipei ponderata cu numarul de lovituri (un jucator cu 20 de lovituri nu trage media cat unul cu 200)
+const AVG = {}; ['head', 'body', 'legs'].forEach(k => AVG[k] = sum(SOLD.map(x => x.share[k] * x.n)) / Math.max(1, sum(SOLD.map(x => x.n))));
+SOLD.forEach(({svg, pct, name, share, n}) => {
+  const rr = {head:share.head / AVG.head, body:share.body / AVG.body, legs:share.legs / AVG.legs};
   const box = document.createElement('div'); box.className = 'mx-3d';
   svg.replaceWith(box);
   const s = {head:SCALE(share.head / AVG.head), body:SCALE(share.body / AVG.body), legs:SCALE(share.legs / AVG.legs)};
-  soldier(box, {head:pct.head, body:pct.body, legs:pct.legs, pct}, name, s);
+  soldier(box, {head:pct.head, body:pct.body, legs:pct.legs, pct, rr, avg:AVG, solo:SOLD.length < 2, few:n < 15}, name, s);
 });
 
 
